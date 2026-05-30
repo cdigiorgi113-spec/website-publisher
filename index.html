@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Jarvis Login</title>
+<style>
+:root{--cyan:#00f0ff;--green:#00ff88;--text:#e0f5ff}
+*{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,Segoe UI,Arial}
+body{background:#000;color:var(--text);height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+#login,#app{text-align:center;width:100%;max-width:500px}
+#login input{width:100%;padding:14px;margin:15px 0;background:rgba(10,20,40,.8);border:1px solid var(--cyan);border-radius:8px;color:var(--text);font-size:15px}
+#login button{padding:14px 40px;background:var(--cyan);border:none;border-radius:8px;color:#000;font-weight:700;cursor:pointer;font-size:16px}
+h1{font-size:40px;font-weight:100;letter-spacing:6px;color:var(--cyan);text-shadow:0 0 30px var(--cyan);margin-bottom:25px}
+#ring{width:180px;height:180px;border:3px solid var(--cyan);border-radius:50%;margin:0 auto 25px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 40px var(--cyan);transition:.3s}
+#ring.recording{border-color:#ff0066;box-shadow:0 0 60px #ff0066;animation:pulse 0.6s infinite}
+#ring.speaking{border-color:var(--green);box-shadow:0 0 60px var(--green);animation:spin 2s linear infinite}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.1)}}
+@keyframes spin{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+#mic{font-size:55px;cursor:pointer;user-select:none;-webkit-user-select:none}
+#chat{height:220px;margin-bottom:15px;padding:12px;background:rgba(10,20,40,.6);border:1px solid var(--cyan);border-radius:12px;overflow-y:auto;text-align:left;font-size:14px}
+.msg{margin-bottom:12px;padding:8px;border-radius:8px}
+.user{background:rgba(0,240,255,.1);border-left:3px solid var(--cyan)}
+.jarvis{background:rgba(0,255,136,.1);border-left:3px solid var(--green)}
+#input{display:flex;gap:8px;margin-bottom:10px}
+#text{flex:1;padding:12px;background:rgba(10,20,40,.8);border:1px solid var(--cyan);border-radius:8px;color:var(--text);font-size:15px}
+#send{padding:12px 20px;background:var(--cyan);border:none;border-radius:8px;color:#000;font-weight:700;cursor:pointer}
+#status{font-size:12px;color:var(--cyan);opacity:.8}
+.hidden{display:none}
+#logout{position:absolute;top:15px;right:15px;font-size:12px;color:var(--cyan);opacity:.5;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="logout" class="hidden" onclick="logout()">Logout</div>
+
+<div id="login">
+    <h1>JARVIS</h1>
+    <p style="color:var(--cyan);opacity:.7;margin-bottom:20px">Groq API Key eingeben</p>
+    <input type="password" id="keyInput" placeholder="gsk_...">
+    <button onclick="saveKey()">Starten</button>
+    <p style="font-size:11px;color:#666;margin-top:15px">Key wird nur auf deinem iPhone gespeichert</p>
+</div>
+
+<div id="app" class="hidden">
+    <h1>JARVIS</h1>
+    <div id="ring"><div id="mic">🎤</div></div>
+    <div id="chat"></div>
+    <div id="input">
+        <input type="text" id="text" placeholder="Tippen...">
+        <button id="send">Senden</button>
+    </div>
+    <div id="status">Lade...</div>
+</div>
+
+<script>
+let GROQ_API_KEY = '';
+
+// Login Check
+if(localStorage.getItem('groq_key')){
+    GROQ_API_KEY = localStorage.getItem('groq_key');
+    showApp();
+} else {
+    document.getElementById('login').classList.remove('hidden');
+}
+
+function saveKey(){
+    const key = document.getElementById('keyInput').value.trim();
+    if(!key.startsWith('gsk_')){
+        alert('Key muss mit gsk_ anfangen!');
+        return;
+    }
+    localStorage.setItem('groq_key', key);
+    GROQ_API_KEY = key;
+    showApp();
+}
+
+function logout(){
+    localStorage.removeItem('groq_key');
+    location.reload();
+}
+
+function showApp(){
+    document.getElementById('login').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    document.getElementById('logout').classList.remove('hidden');
+    initMic();
+}
+
+const RING = document.getElementById('ring');
+const MIC = document.getElementById('mic');
+const CHAT = document.getElementById('chat');
+const TEXT = document.getElementById('text');
+const SEND = document.getElementById('send');
+const STATUS = document.getElementById('status');
+
+let mediaRecorder, audioChunks = [], isRecording = false, startTime = 0;
+
+async function initMic(){
+    try{
+        const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+        let mime = 'audio/mp4';
+        if(!MediaRecorder.isTypeSupported(mime)) mime = 'audio/webm';
+        mediaRecorder = new MediaRecorder(stream, {mimeType:mime});
+        
+        mediaRecorder.ondataavailable = e => {if(e.data.size > 0) audioChunks.push(e.data)};
+        mediaRecorder.onstop = async () => {
+            if(Date.now() - startTime < 700){
+                STATUS.innerText = 'Zu kurz! 1 Sek';
+                return;
+            }
+            const blob = new Blob(audioChunks, {type:mime});
+            audioChunks = [];
+            await stt(blob);
+        };
+        STATUS.innerText = 'Bereit - 🎤 halten';
+    } catch(e){
+        STATUS.innerText = 'Mic blockiert! https nötig';
+    }
+}
+
+MIC.ontouchstart = MIC.onmousedown = e => {
+    e.preventDefault();
+    if(!mediaRecorder) return;
+    audioChunks = [];
+    startTime = Date.now();
+    mediaRecorder.start();
+    isRecording = true;
+    RING.classList.add('recording');
+    STATUS.innerText = 'Aufnahme...';
+};
+
+MIC.ontouchend = MIC.onmouseup = e => {
+    e.preventDefault();
+    if(!isRecording) return;
+    mediaRecorder.stop();
+    isRecording = false;
+    RING.classList.remove('recording');
+    STATUS.innerText = 'Wandle um...';
+};
+
+SEND.onclick = () => {
+    const msg = TEXT.value.trim();
+    if(!msg) return;
+    addMsg('user', msg);
+    tts(msg);
+    TEXT.value = '';
+};
+TEXT.onkeypress = e => {if(e.key === 'Enter') SEND.click()};
+
+function addMsg(who, txt){
+    const div = document.createElement('div');
+    div.className = 'msg ' + who;
+    div.innerHTML = `<b>${who==='user'?'Du':'Jarvis'}:</b> ${txt}`;
+    CHAT.appendChild(div);
+    CHAT.scrollTop = CHAT.scrollHeight;
+}
+
+async function stt(blob){
+    try{
+        const fd = new FormData();
+        fd.append('file', blob, 'audio.m4a');
+        fd.append('model', 'whisper-large-v3');
+        fd.append('language', 'de');
+        
+        const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+            method: 'POST',
+            headers: {'Authorization': 'Bearer ' + GROQ_API_KEY},
+            body: fd
+        });
+        
+        const data = await res.json();
+        const text = data.text?.trim();
+        
+        if(!text || text.length < 2){
+            STATUS.innerText = 'Nichts erkannt';
+            return;
+        }
+        
+        addMsg('user', text);
+        tts(text);
+    } catch(e){
+        STATUS.innerText = 'STT Fehler';
+    }
+}
+
+async function tts(input){
+    STATUS.innerText = 'Spricht...';
+    RING.classList.add('speaking');
+    
+    try{
+        const res = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + GROQ_API_KEY,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                model: 'playai-tts',
+                voice: 'Arc-4',
+                input: input,
+                response_format: 'mp3'
+            })
+        });
+        
+        const blob = await res.blob();
+        const audio = new Audio(URL.createObjectURL(blob));
+        audio.onended = () => {
+            RING.classList.remove('speaking');
+            STATUS.innerText = 'Bereit';
+        };
+        audio.play();
+    } catch(e){
+        STATUS.innerText = 'TTS Fehler';
+        RING.classList.remove('speaking');
+    }
+}
+</script>
+</body>
+</html>
